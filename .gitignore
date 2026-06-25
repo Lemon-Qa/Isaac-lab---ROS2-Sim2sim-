@@ -1,0 +1,28 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+*.egg
+
+# ROS2 build artifacts
+build/
+install/
+log/
+
+# Editor / OS
+.vscode/
+.idea/
+*.swp
+.DS_Store
+
+# Backups / temp
+*.backup
+*.bak
+*.tmp
+
+# Training outputs (大体积，不入库；如需保留请单独管理)
+logs/
+*.pt
+*.tfevents.*
+wandb/

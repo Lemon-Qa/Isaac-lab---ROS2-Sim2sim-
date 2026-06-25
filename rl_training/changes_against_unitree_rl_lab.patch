@@ -1,0 +1,390 @@
+diff --git a/scripts/rsl_rl/play.py b/scripts/rsl_rl/play.py
+index fd5ff85..992d6b7 100644
+--- a/scripts/rsl_rl/play.py
++++ b/scripts/rsl_rl/play.py
+@@ -56,7 +56,11 @@ import isaaclab_tasks  # noqa: F401
+ from isaaclab.envs import DirectMARLEnv, multi_agent_to_single_agent
+ from isaaclab.utils.assets import retrieve_file_path
+ from isaaclab.utils.dict import print_dict
+-from isaaclab.utils.pretrained_checkpoint import get_published_pretrained_checkpoint
++#59 -- 62 lines 
++try:
++    from isaaclab.utils.pretrained_checkpoint import get_published_pretrained_checkpoint
++except ImportError:
++    def get_published_pretrained_checkpoint(*args, **kwargs): return None
+ from isaaclab_rl.rsl_rl import RslRlOnPolicyRunnerCfg, RslRlVecEnvWrapper, export_policy_as_jit, export_policy_as_onnx
+ from isaaclab_tasks.utils import get_checkpoint_path
+ 
+@@ -152,18 +156,75 @@ def main():
+     export_policy_as_onnx(policy_nn, normalizer=normalizer, path=export_model_dir, filename="policy.onnx")
+ 
+     dt = env.unwrapped.step_dt
+-
++    
+     # reset environment
+     obs = env.get_observations()
+     if version("rsl-rl-lib").startswith("2.3."):
+         obs, _ = env.get_observations()
++        
++    print("\n" + "="*50)
++    print("🚨 神经网络实际使用的关节顺序:", env.unwrapped.scene["robot"].data.joint_names)
++    print("="*50 + "\n")
++    
+     timestep = 0
++
++    #计数器，打印查看
++    print_count = 0
++
+     # simulate environment
+     while simulation_app.is_running():
+         start_time = time.time()
++        #调试代码，查看45维度观测值
++
+         # run everything in inference mode
+         with torch.inference_mode():
+-            # agent stepping
++            # if print_count < 1:
++            #     print(f"\n{'='*20} 正在解析第 {print_count+1} 帧 (TensorDict 格式) {'='*20}")
++                
++            #     try:
++            #         # 1. 提取 "policy" 观测组
++            #         # 在 TensorDict 中，我们可以直接用键名访问
++            #         policy_data = obs["policy"] if isinstance(obs, dict) else obs
++                    
++            #         # 2. 提取第 0 个环境的数据
++            #         # TensorDict 支持直接索引，obs_env0 现在代表第 1 只机器狗的所有观测项
++            #         obs_env0 = policy_data[0]
++                    
++            #         print("检测到观测项包含:")
++            #         # 在 while simulation_app.is_running(): 之前加上
++            #         # 3. 遍历并拼接所有子项
++            #         final_obs_list = []
++                    
++            #         # 我们按字母顺序或训练定义的顺序遍历（TensorDict 内部通常已排好序）
++            #         # 如果你的 obs_env0 已经是展平的 Tensor，直接转换
++            #         if isinstance(obs_env0, torch.Tensor):
++            #             final_obs_list = obs_env0.detach().cpu().numpy().tolist()
++            #         else:
++            #             # 如果是嵌套的 TensorDict，逐项提取并打印
++            #             for key in sorted(obs_env0.keys()):
++            #                 val = obs_env0[key].detach().cpu().numpy().flatten()
++            #                 print(f"  -> 项 '{key}': {val.round(4).tolist()}")
++            #                 final_obs_list.extend(val.tolist())
++                    
++            #         print(f"\n成功！最终拼出的 {len(final_obs_list)} 维观测向量为:")
++            #         # 格式化打印这 45 个数
++            #         print([round(x, 4) for x in final_obs_list])
++                    
++            #         # 针对你的 45 维结构做快速对照提醒
++            #         if len(final_obs_list) >= 45:
++            #             print("\n请重点对照 ROS2 节点中的以下维度:")
++            #             print(f"重力投影 (3-5): {[round(x,4) for x in final_obs_list[3:6]]}")
++            #             print(f"关节位置 (9-20):{[round(x,4) for x in final_obs_list[9:21]]}")
++
++            #     except Exception as e:
++            #         print(f"TensorDict 解析失败: {e}")
++            #         # 备用方案：强制转换成普通字典再试一次
++            #         try:
++            #             print("尝试强制转换解析...")
++            #             raw_dict = obs["policy"].to_dict()
++            #             print(f"转换后包含键: {list(raw_dict.keys())}")
++            #         except: pass
++            # # agent stepping
+             actions = policy(obs)
+             # env stepping
+             obs, _, _, _ = env.step(actions)
+diff --git a/source/unitree_rl_lab/unitree_rl_lab/assets/robots/unitree.py b/source/unitree_rl_lab/unitree_rl_lab/assets/robots/unitree.py
+index e78413a..a715645 100644
+--- a/source/unitree_rl_lab/unitree_rl_lab/assets/robots/unitree.py
++++ b/source/unitree_rl_lab/unitree_rl_lab/assets/robots/unitree.py
+@@ -17,8 +17,8 @@ from isaaclab.utils import configclass
+ 
+ from unitree_rl_lab.assets.robots import unitree_actuators
+ 
+-UNITREE_MODEL_DIR = "path/to/unitree_model"  # Replace with the actual path to your unitree_model directory
+-UNITREE_ROS_DIR = "path/to/unitree_ros"  # Replace with the actual path to your unitree_ros package
++# UNITREE_MODEL_DIR = "path/to/unitree_model"  # 已注释，使用 URDF 方式
++UNITREE_ROS_DIR = "/root/gpufree-data/unitree_ros"  # 实际的 unitree_ros 路径
+ 
+ 
+ @configclass
+@@ -93,12 +93,12 @@ class UnitreeUrdfFileCfg(sim_utils.UrdfFileCfg):
+ """ Configuration for the Unitree robots."""
+ 
+ UNITREE_GO2_CFG = UnitreeArticulationCfg(
+-    # spawn=UnitreeUrdfFileCfg(
+-    #     asset_path=f"{UNITREE_ROS_DIR}/robots/go2_description/urdf/go2_description.urdf",
+-    # ),
+-    spawn=UnitreeUsdFileCfg(
+-        usd_path=f"{UNITREE_MODEL_DIR}/Go2/usd/go2.usd",
++    spawn=UnitreeUrdfFileCfg(
++        asset_path=f"{UNITREE_ROS_DIR}/robots/go2_description/urdf/go2_description.urdf",
+     ),
++    # spawn=UnitreeUsdFileCfg(
++    #     usd_path=f"{UNITREE_MODEL_DIR}/Go2/usd/go2.usd",
++    # ),
+     init_state=ArticulationCfg.InitialStateCfg(
+         pos=(0.0, 0.0, 0.4),
+         joint_pos={
+@@ -129,12 +129,12 @@ UNITREE_GO2_CFG = UnitreeArticulationCfg(
+ )
+ 
+ UNITREE_GO2W_CFG = UnitreeArticulationCfg(
+-    # spawn=UnitreeUrdfFileCfg(
+-    #     asset_path=f"{UNITREE_ROS_DIR}/robots/go2w_description/urdf/go2w_description.urdf",
+-    # ),
+-    spawn=UnitreeUsdFileCfg(
+-        usd_path=f"{UNITREE_MODEL_DIR}/Go2W/usd/go2w.usd",
++    spawn=UnitreeUrdfFileCfg(
++    asset_path=f"{UNITREE_ROS_DIR}/robots/go2w_description/urdf/go2w_description.urdf",
+     ),
++    # spawn=UnitreeUsdFileCfg(
++    # usd_path=f"{UNITREE_MODEL_DIR}/Go2W/usd/go2w.usd",
++    # ),
+     init_state=ArticulationCfg.InitialStateCfg(
+         pos=(0.0, 0.0, 0.45),
+         joint_pos={
+@@ -172,12 +172,12 @@ UNITREE_GO2W_CFG = UnitreeArticulationCfg(
+ )
+ 
+ UNITREE_B2_CFG = UnitreeArticulationCfg(
+-    # spawn=UnitreeUrdfFileCfg(
+-    #     asset_path=f"{UNITREE_ROS_DIR}/robots/b2_description/urdf/b2_description.urdf",
+-    # ),
+-    spawn=UnitreeUsdFileCfg(
+-        usd_path=f"{UNITREE_MODEL_DIR}/B2/usd/b2.usd",
++    spawn=UnitreeUrdfFileCfg(
++    asset_path=f"{UNITREE_ROS_DIR}/robots/b2_description/urdf/b2_description.urdf",
+     ),
++    # spawn=UnitreeUsdFileCfg(
++    # usd_path=f"{UNITREE_MODEL_DIR}/B2/usd/b2.usd",
++    # ),
+     init_state=ArticulationCfg.InitialStateCfg(
+         pos=(0.0, 0.0, 0.58),
+         joint_pos={
+@@ -211,12 +211,12 @@ UNITREE_B2_CFG = UnitreeArticulationCfg(
+ )
+ 
+ UNITREE_H1_CFG = UnitreeArticulationCfg(
+-    # spawn=UnitreeUrdfFileCfg(
+-    #     asset_path=f"{UNITREE_ROS_DIR}/robots/h1_description/urdf/h1.urdf",
+-    # ),
+-    spawn=UnitreeUsdFileCfg(
+-        usd_path=f"{UNITREE_MODEL_DIR}/H1/h1/usd/h1.usd",
++    spawn=UnitreeUrdfFileCfg(
++    asset_path=f"{UNITREE_ROS_DIR}/robots/h1_description/urdf/h1.urdf",
+     ),
++    # spawn=UnitreeUsdFileCfg(
++    # usd_path=f"{UNITREE_MODEL_DIR}/H1/h1/usd/h1.usd",
++    # ),
+     init_state=ArticulationCfg.InitialStateCfg(
+         pos=(0.0, 0.0, 1.1),
+         joint_pos={
+@@ -296,12 +296,12 @@ UNITREE_H1_CFG = UnitreeArticulationCfg(
+ )
+ 
+ UNITREE_G1_23DOF_CFG = UnitreeArticulationCfg(
+-    # spawn=UnitreeUrdfFileCfg(
+-    #     asset_path=f"{UNITREE_ROS_DIR}/robots/g1_description/g1_23dof_rev_1_0.urdf",
+-    # ),
+-    spawn=UnitreeUsdFileCfg(
+-        usd_path=f"{UNITREE_MODEL_DIR}/G1/23dof/usd/g1_23dof_rev_1_0/g1_23dof_rev_1_0.usd",
++    spawn=UnitreeUrdfFileCfg(
++    asset_path=f"{UNITREE_ROS_DIR}/robots/g1_description/g1_23dof_rev_1_0.urdf",
+     ),
++    # spawn=UnitreeUsdFileCfg(
++    # usd_path=f"{UNITREE_MODEL_DIR}/G1/23dof/usd/g1_23dof_rev_1_0/g1_23dof_rev_1_0.usd",
++    # ),
+     init_state=ArticulationCfg.InitialStateCfg(
+         pos=(0.0, 0.0, 0.8),
+         joint_pos={
+@@ -395,12 +395,12 @@ UNITREE_G1_23DOF_CFG = UnitreeArticulationCfg(
+ )
+ 
+ UNITREE_G1_29DOF_CFG = UnitreeArticulationCfg(
+-    # spawn=UnitreeUrdfFileCfg(
+-    #     asset_path=f"{UNITREE_ROS_DIR}/robots/g1_description/g1_29dof_rev_1_0.urdf",
+-    # ),
+-    spawn=UnitreeUsdFileCfg(
+-        usd_path=f"{UNITREE_MODEL_DIR}/G1/29dof/usd/g1_29dof_rev_1_0/g1_29dof_rev_1_0.usd",
++    spawn=UnitreeUrdfFileCfg(
++    asset_path=f"{UNITREE_ROS_DIR}/robots/g1_description/g1_29dof_rev_1_0.urdf",
+     ),
++    # spawn=UnitreeUsdFileCfg(
++    # usd_path=f"{UNITREE_MODEL_DIR}/G1/29dof/usd/g1_29dof_rev_1_0/g1_29dof_rev_1_0.usd",
++    # ),
+     init_state=ArticulationCfg.InitialStateCfg(
+         pos=(0.0, 0.0, 0.8),
+         joint_pos={
+@@ -529,12 +529,12 @@ DAMPING_7520_22 = 2.0 * DAMPING_RATIO * ARMATURE_7520_22 * NATURAL_FREQ  # 6.308
+ DAMPING_4010 = 2.0 * DAMPING_RATIO * ARMATURE_4010 * NATURAL_FREQ  # 1.06814150219
+ 
+ UNITREE_G1_29DOF_MIMIC_CFG = UnitreeArticulationCfg(
+-    # spawn=UnitreeUrdfFileCfg(
+-    #     asset_path=f"{UNITREE_ROS_DIR}/robots/g1_description/g1_29dof_rev_1_0.urdf",
+-    # ),
+-    spawn=UnitreeUsdFileCfg(
+-        usd_path=f"{UNITREE_MODEL_DIR}/G1/29dof/usd/g1_29dof_rev_1_0/g1_29dof_rev_1_0.usd",
++    spawn=UnitreeUrdfFileCfg(
++    asset_path=f"{UNITREE_ROS_DIR}/robots/g1_description/g1_29dof_rev_1_0.urdf",
+     ),
++    # spawn=UnitreeUsdFileCfg(
++    # usd_path=f"{UNITREE_MODEL_DIR}/G1/29dof/usd/g1_29dof_rev_1_0/g1_29dof_rev_1_0.usd",
++    # ),
+     init_state=ArticulationCfg.InitialStateCfg(
+         pos=(0.0, 0.0, 0.76),
+         joint_pos={
+diff --git a/source/unitree_rl_lab/unitree_rl_lab/tasks/locomotion/mdp/observations.py b/source/unitree_rl_lab/unitree_rl_lab/tasks/locomotion/mdp/observations.py
+index b1df0d4..1d05405 100644
+--- a/source/unitree_rl_lab/unitree_rl_lab/tasks/locomotion/mdp/observations.py
++++ b/source/unitree_rl_lab/unitree_rl_lab/tasks/locomotion/mdp/observations.py
+@@ -3,6 +3,10 @@ from __future__ import annotations
+ import torch
+ from typing import TYPE_CHECKING
+ 
++from isaaclab.assets import Articulation
++from isaaclab.managers import SceneEntityCfg
++from isaaclab.sensors import ContactSensor
++
+ if TYPE_CHECKING:
+     from isaaclab.envs import ManagerBasedRLEnv
+ 
+@@ -17,3 +21,60 @@ def gait_phase(env: ManagerBasedRLEnv, period: float) -> torch.Tensor:
+     phase[:, 0] = torch.sin(global_phase * torch.pi * 2.0)
+     phase[:, 1] = torch.cos(global_phase * torch.pi * 2.0)
+     return phase
++
++
++def mob_external_force(
++    env: ManagerBasedRLEnv,
++    asset_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
++    sensor_cfg: SceneEntityCfg = SceneEntityCfg("contact_forces", body_names=".*_foot"),
++    robot_mass: float = 16.087,
++    scale: float = 0.1,
++) -> torch.Tensor:
++    """Estimate external force on the robot body using a simplified momentum-based observer (MOB).
++
++    Uses Newton's second law on whole-body linear momentum:
++        m * a_com = F_contact + m * g + F_ext
++        => F_ext_hat = m * a_com - F_contact_sum - m * g
++
++    Linear acceleration is estimated via finite difference of root linear velocity,
++    which mirrors IMU-based acceleration estimation and does NOT require
++    retain_accelerations=True in the physics settings.
++
++    Args:
++        asset_cfg: Configuration for the robot articulation.
++        sensor_cfg: Configuration for the contact force sensor (foot bodies).
++        robot_mass: Nominal total mass of the robot in kg. Go2 URDF total: 16.087 kg.
++        scale: Output scaling factor to normalize for neural network input.
++            With scale=0.1, a 100 N external force maps to ~1.0 in observation.
++
++    Returns:
++        Estimated external force vector [Fx, Fy, Fz] scaled, shape (num_envs, 3).
++    """
++    asset: Articulation = env.scene[asset_cfg.name]
++    contact_sensor: ContactSensor = env.scene.sensors[sensor_cfg.name]
++
++    # Current root linear velocity in world frame (num_envs, 3)
++    v_current = asset.data.root_lin_vel_w
++
++    # Finite-difference acceleration estimate: a ≈ Δv / Δt
++    # On the first call, initialise the velocity buffer to avoid a spike.
++    if not hasattr(env, "_mob_prev_lin_vel_w"):
++        env._mob_prev_lin_vel_w = v_current.clone()
++
++    a_world = (v_current - env._mob_prev_lin_vel_w) / env.step_dt  # (num_envs, 3)
++
++    # Update velocity buffer for next step
++    env._mob_prev_lin_vel_w = v_current.clone()
++
++    # Sum ground reaction forces over all foot bodies in world frame (num_envs, 3)
++    # net_forces_w shape: (num_envs, num_bodies, 3)
++    F_contact_sum = contact_sensor.data.net_forces_w[:, sensor_cfg.body_ids, :].sum(dim=1)
++
++    # Gravity vector in world frame [0, 0, -9.81]
++    gravity_w = torch.zeros(3, device=env.device)
++    gravity_w[2] = -9.81
++
++    # MOB estimate: F_ext_hat = m*a - F_contact - m*g
++    F_ext_hat = robot_mass * a_world - F_contact_sum - robot_mass * gravity_w.unsqueeze(0)
++
++    return F_ext_hat * scale
+diff --git a/source/unitree_rl_lab/unitree_rl_lab/tasks/locomotion/robots/go2/velocity_env_cfg.py b/source/unitree_rl_lab/unitree_rl_lab/tasks/locomotion/robots/go2/velocity_env_cfg.py
+index 7496d76..da62294 100644
+--- a/source/unitree_rl_lab/unitree_rl_lab/tasks/locomotion/robots/go2/velocity_env_cfg.py
++++ b/source/unitree_rl_lab/unitree_rl_lab/tasks/locomotion/robots/go2/velocity_env_cfg.py
+@@ -32,35 +32,35 @@ COBBLESTONE_ROAD_CFG = terrain_gen.TerrainGeneratorCfg(
+     difficulty_range=(0.0, 1.0),
+     use_cache=False,
+     sub_terrains={
+-        "flat": terrain_gen.MeshPlaneTerrainCfg(proportion=0.1),
+-        # "random_rough": terrain_gen.HfRandomUniformTerrainCfg(
+-        #     proportion=0.1, noise_range=(0.01, 0.06), noise_step=0.01, border_width=0.25
+-        # ),
+-        # "hf_pyramid_slope": terrain_gen.HfPyramidSlopedTerrainCfg(
+-        #     proportion=0.1, slope_range=(0.0, 0.4), platform_width=2.0, border_width=0.25
+-        # ),
+-        # "hf_pyramid_slope_inv": terrain_gen.HfInvertedPyramidSlopedTerrainCfg(
+-        #     proportion=0.1, slope_range=(0.0, 0.4), platform_width=2.0, border_width=0.25
+-        # ),
+-        # "boxes": terrain_gen.MeshRandomGridTerrainCfg(
+-        #     proportion=0.2, grid_width=0.45, grid_height_range=(0.05, 0.2), platform_width=2.0
+-        # ),
+-        # "pyramid_stairs": terrain_gen.MeshPyramidStairsTerrainCfg(
+-        #     proportion=0.2,
+-        #     step_height_range=(0.05, 0.23),
+-        #     step_width=0.3,
+-        #     platform_width=3.0,
+-        #     border_width=1.0,
+-        #     holes=False,
+-        # ),
+-        # "pyramid_stairs_inv": terrain_gen.MeshInvertedPyramidStairsTerrainCfg(
+-        #     proportion=0.2,
+-        #     step_height_range=(0.05, 0.23),
+-        #     step_width=0.3,
+-        #     platform_width=3.0,
+-        #     border_width=1.0,
+-        #     holes=False,
+-        # ),
++        "flat": terrain_gen.MeshPlaneTerrainCfg(proportion=0.05),
++        "random_rough": terrain_gen.HfRandomUniformTerrainCfg(
++            proportion=0.1, noise_range=(0.01, 0.06), noise_step=0.01, border_width=0.25
++        ),
++        "hf_pyramid_slope": terrain_gen.HfPyramidSlopedTerrainCfg(
++            proportion=0.1, slope_range=(0.0, 0.4), platform_width=2.0, border_width=0.25
++        ),
++        "hf_pyramid_slope_inv": terrain_gen.HfInvertedPyramidSlopedTerrainCfg(
++            proportion=0.1, slope_range=(0.0, 0.4), platform_width=2.0, border_width=0.25
++        ),
++        "boxes": terrain_gen.MeshRandomGridTerrainCfg(
++            proportion=0.2, grid_width=0.45, grid_height_range=(0.05, 0.2), platform_width=2.0
++        ),
++        "pyramid_stairs": terrain_gen.MeshPyramidStairsTerrainCfg(
++            proportion=0.225,
++            step_height_range=(0.05, 0.26),
++            step_width=0.25,
++            platform_width=3.0,
++            border_width=1.0,
++            holes=False,
++        ),
++        "pyramid_stairs_inv": terrain_gen.MeshInvertedPyramidStairsTerrainCfg(
++            proportion=0.225,
++            step_height_range=(0.05, 0.26),
++            step_width=0.25,
++            platform_width=3.0,
++            border_width=1.0,
++            holes=False,
++        ),
+     },
+ )
+ 
+@@ -410,6 +410,6 @@ class RobotPlayEnvCfg(RobotEnvCfg):
+     def __post_init__(self):
+         super().__post_init__()
+         self.scene.num_envs = 32
+-        self.scene.terrain.terrain_generator.num_rows = 2
+-        self.scene.terrain.terrain_generator.num_cols = 1
++        self.scene.terrain.terrain_generator.num_rows = 8
++        self.scene.terrain.terrain_generator.num_cols = 8
+         self.commands.base_velocity.ranges = self.commands.base_velocity.limit_ranges
